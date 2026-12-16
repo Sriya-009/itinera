@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Plane, Compass, Map, CalendarDays, Wallet, FileText, Settings, Plus, Sparkles, Send, RefreshCw, Download, Share2, Search, Hotel, Sun, Menu, X, LogOut, Paperclip, CheckCircle2, Clock3, MapPin, ArrowUpRight, MessageCircle, ChevronDown, LoaderCircle, Trash2, Bookmark, PanelRightClose, Mic, MicOff, Volume2, VolumeX, Headphones } from 'lucide-react';
 import { jsPDF } from 'jspdf';
@@ -14,7 +14,7 @@ function App(){
   const [authMode,setAuthMode]=useState('login'); const [authEmail,setAuthEmail]=useState(''); const [password,setPassword]=useState('');
   const [trips,setTrips]=useState([]); const [tripId,setTripId]=useState(null); const [activeTab,setActiveTab]=useState('home');
   const [loading,setLoading]=useState(false); const [notice,setNotice]=useState(''); const [error,setError]=useState('');
-  const [chat,setChat]=useState([]); const [message,setMessage]=useState(''); const [chatBusy,setChatBusy]=useState(false); const [packages,setPackages]=useState([]); const [savedPackages,setSavedPackages]=useState([]); const [packageBusy,setPackageBusy]=useState(false); const [preferences,setPreferences]=useState({pace:'Balanced',currency:'INR',interests:[],preferred_destinations:[],hotel_category:'Any',food_preferences:[],departure_airport:'',travel_group:'Any',typical_budget_inr:0}); const [enquiries,setEnquiries]=useState([]);
+  const [chat,setChat]=useState([]); const chatMessagesRef=useRef(null); const chatEndRef=useRef(null); const [message,setMessage]=useState(''); const [chatBusy,setChatBusy]=useState(false); const [packages,setPackages]=useState([]); const [savedPackages,setSavedPackages]=useState([]); const [packageBusy,setPackageBusy]=useState(false); const [preferences,setPreferences]=useState({pace:'Balanced',currency:'INR',interests:[],preferred_destinations:[],hotel_category:'Any',food_preferences:[],departure_airport:'',travel_group:'Any',typical_budget_inr:0}); const [enquiries,setEnquiries]=useState([]);
   const [tripForm,setTripForm]=useState({title:'A memorable escape',destination:'Goa',start_date:'2027-01-12',end_date:'2027-01-16',budget:50000,flight_budget_inr:12000,hotel_budget_inr:16000,food_budget_inr:8000,travellers:2,pace:'Balanced',interests:'beaches, local food, culture'});
   const [flightForm,setFlightForm]=useState({origin:'HYD',destination:'GOI',departure_date:'2027-01-12',return_date:'2027-01-16',adults:2}); const [flights,setFlights]=useState([]); const [bookableFlights,setBookableFlights]=useState([]); const [bookableFlightEnabled,setBookableFlightEnabled]=useState(false); const [selectedFlight,setSelectedFlight]=useState(null); const [passengers,setPassengers]=useState([{first_name:'',last_name:'',date_of_birth:'',gender:'MALE',email:'',country_calling_code:'91',phone:''}]);
   const [hotelForm,setHotelForm]=useState({city:'Goa',check_in:'2027-01-12',check_out:'2027-01-16',adults:2}); const [hotels,setHotels]=useState([]); const [bookableHotels,setBookableHotels]=useState([]); const [bookableHotelEnabled,setBookableHotelEnabled]=useState(false); const [canViewHotelRates,setCanViewHotelRates]=useState(false); const [hotelRates,setHotelRates]=useState([]); const [selectedHotel,setSelectedHotel]=useState(null); const [selectedHotelResult,setSelectedHotelResult]=useState(null); const [hotelGuest,setHotelGuest]=useState({title:'MR',first_name:'',last_name:'',phone:'+91',email:''});
@@ -36,6 +36,17 @@ function App(){
   const refreshCommerce=async()=>{try{const [b,p,r]=await Promise.all([api('/bookings/all'),api('/payments'),api('/refunds')]);setMyBookings(b);setMyPayments(p);setMyRefunds(r)}catch(e){setError(e.message)}};
   useEffect(()=>{if(!token){fetch(API+'/auth/me',{credentials:'include'}).then(r=>r.ok?r.json():null).then(d=>{if(d){setEmail(d.email);setToken('cookie-session')}}).catch(()=>{});return;}refreshTrips().catch(e=>setError(e.message));refreshDocs();refreshCommerce();api('/profile/preferences?extended=true').then(setPreferences).catch(()=>{});api('/enquiries').then(setEnquiries).catch(()=>{});api('/packages/saved').then(setSavedPackages).catch(()=>{})},[token]);
   useEffect(()=>{if(token && tripId){api('/agent/history?conversation_id=workspace').then(setChat).catch(()=>{})}},[token,tripId]);
+  useEffect(() => {
+  if (!assistantOpen) return;
+
+  const el = chatMessagesRef.current;
+
+  if (el) {
+    requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight;
+    });
+  }
+}, [chat, chatBusy, assistantOpen]);
   const auth=async(e)=>{e.preventDefault();setLoading(true);setError('');try{const d=await api(`/auth/${authMode}`,{method:'POST',headers:{'X-Session-Mode':'cookie'},body:JSON.stringify({email:authEmail,password})});setToken('cookie-session');setEmail(d.email);setMsg('Welcome to Itinera.')}catch(e){setError(e.message)}finally{setLoading(false)}};
   const signOut=async()=>{try{await fetch(API+'/auth/logout',{method:'POST',credentials:'include',headers:{'X-CSRF-Token':decodeURIComponent(document.cookie.split('; ').find(x=>x.startsWith('itinera_csrf='))?.split('=').slice(1).join('=')||'')}})}catch{}setToken('');setTrips([]);setTripId(null)};
   const createTrip=async(e)=>{e?.preventDefault();setLoading(true);try{const generated=await api('/agent/itinerary',{method:'POST',body:JSON.stringify({...tripForm,budget:Number(tripForm.budget),travellers:Number(tripForm.travellers),interests:tripForm.interests.split(',').map(x=>x.trim()).filter(Boolean)})});const d=await api('/trips',{method:'POST',body:JSON.stringify({...tripForm,budget:Number(tripForm.budget),flight_budget_inr:Number(tripForm.flight_budget_inr),hotel_budget_inr:Number(tripForm.hotel_budget_inr),food_budget_inr:Number(tripForm.food_budget_inr),itinerary:[...generated.activities,{type:'packing_list',items:generated.packing_list||[]},{type:'travel_documents',items:generated.travel_documents||[]}]})});await refreshTrips();setTripId(d.id);setActiveTab('itinerary');setMsg('Your itinerary has been created with Gemini.');}catch(e){setError(e.message)}finally{setLoading(false)}};
@@ -102,73 +113,8 @@ Confirm cancellation now?`))await confirmMyFlightCancellation(id)}else{setMsg(r.
   {activeTab==='budget'&&<section className="page"><div className="page-heading"><span className="eyebrow">THE NUMBERS, CLEARLY</span><h1>Your trip <em>budget.</em></h1><p>Keep planning estimates separate from provider search results, confirmed bookings and captured payments.</p></div>{trip?<><div className="budget-total panel"><span>PLANNED TRIP BUDGET</span><b>{money(trip.budget)}</b><small>Activity estimates currently recorded: {money(totalCost)}</small></div><div className="budget-lines panel"><div><span><Plane size={16}/> Flights allocation</span><b>{money(trip.flight_budget_inr)}</b></div><div><span><Hotel size={16}/> Accommodation allocation</span><b>{money(trip.hotel_budget_inr)}</b></div><div><span><Compass size={16}/> Activity estimates</span><b>{money(totalCost)}</b></div><div><span><Sun size={16}/> Food allocation</span><b>{money(trip.food_budget_inr)}</b></div><div className={`budget-remaining ${budgetRemaining<0?'over-budget':''}`}><span>{budgetRemaining<0?'Over budget by':'Unallocated budget (allocations + activity estimates)'}</span><b>{money(Math.abs(budgetRemaining))}</b></div>{budgetRemaining<0&&<div className="budget-warning" role="alert">Your allocations and activity estimates exceed the planned trip budget. Reduce one or more categories before booking.</div>}</div></>:<div className="empty panel">Choose or create a trip to see its budget.</div>}</section>}
   </div></main>
   {activityEditor&&<div className="preview-modal" onClick={()=>setActivityEditor(null)}><form className="preview-window activity-editor" onClick={e=>e.stopPropagation()} onSubmit={e=>{e.preventDefault();saveActivity()}}><header><b>{activityEditor.index===-1?'Add activity':'Edit activity'}</b><button type="button" className="icon-btn" onClick={()=>setActivityEditor(null)}><X size={17}/></button></header><div className="activity-editor-grid"><label>Day<input type="number" min="1" max="60" value={activityEditor.item.day||1} onChange={e=>setActivityEditor({...activityEditor,item:{...activityEditor.item,day:Number(e.target.value)}})}/></label><label>Date<input type="date" value={activityEditor.item.date||''} onChange={e=>setActivityEditor({...activityEditor,item:{...activityEditor.item,date:e.target.value}})}/></label><label>Time<input type="time" value={activityEditor.item.time||''} onChange={e=>setActivityEditor({...activityEditor,item:{...activityEditor.item,time:e.target.value}})}/></label><label>Estimated cost (INR)<input type="number" min="0" value={activityEditor.item.cost_inr||0} onChange={e=>setActivityEditor({...activityEditor,item:{...activityEditor.item,cost_inr:Number(e.target.value)}})}/></label><label className="span-2">Activity title<input required value={activityEditor.item.title||''} onChange={e=>setActivityEditor({...activityEditor,item:{...activityEditor.item,title:e.target.value}})}/></label><label className="span-2">Location<input value={activityEditor.item.location||''} onChange={e=>setActivityEditor({...activityEditor,item:{...activityEditor.item,location:e.target.value}})}/></label><label className="span-2">Notes<textarea value={activityEditor.item.notes||''} onChange={e=>setActivityEditor({...activityEditor,item:{...activityEditor.item,notes:e.target.value}})}/></label></div><footer><button type="button" className="secondary" onClick={()=>setActivityEditor(null)}>Cancel</button><button className="primary">Save activity</button></footer></form></div>}
-  {docPreview&&<div className="preview-modal" onClick={()=>setDocPreview(null)}><div className="preview-window" onClick={e=>e.stopPropagation()}><header><b>{docPreview.filename}</b><button className="icon-btn" onClick={()=>setDocPreview(null)}><X size={17}/></button></header><pre>{docPreview.preview||'No extractable text was found.'}</pre></div></div>}{assistantOpen&&<aside className="assistant"><div className="assistant-head"><div className="assistant-avatar assistant-avatar-live"><span><Sparkles size={17}/></span></div><div><b>Itinera AI</b><small><span/> Your travel companion</small></div><div className="assistant-head-actions"><button className={`icon-btn voice-toggle ${voiceOutput?'enabled':''}`} onClick={()=>{setVoiceOutput(v=>!v);if(voiceOutput&&'speechSynthesis' in window)window.speechSynthesis.cancel()}} title={voiceOutput?'Turn voice replies off':'Turn voice replies on'} aria-label={voiceOutput?'Turn voice replies off':'Turn voice replies on'}>{voiceOutput?<Volume2 size={16}/>:<VolumeX size={16}/>}</button><button className="icon-btn" onClick={()=>setAssistantOpen(false)}><X size={17}/></button></div></div><div className="assistant-context"><span className="context-dot"/> {trip?`Planning ${trip.destination}`:'Ready to plan with you'}</div><div className="chat-messages"><div className="assistant-welcome"><div className="welcome-spark"><Sparkles size={19}/></div><b>A better trip starts with a conversation.</b><p>Ask me to refine your days, compare options, think through your budget or find useful details in your travel documents.</p><div className="suggestions">{['Make this trip more relaxed','Suggest local food experiences','Find and compare flights and hotels for this trip','Help me stay within budget'].map(s=><button key={s} onClick={()=>setMessage(s)}>{s}<ArrowUpRight size={12}/></button>)}</div></div>{chat.map((c,i)=><div className={`chat-bubble ${c.role}`} key={i}>{c.content}</div>)}{chatBusy&&<div className="chat-bubble assistant-msg"><LoaderCircle className="spin" size={15}/> Thinking…</div>}</div><form className="chat-composer" onSubmit={sendChat}><textarea value={message} onChange={e=>setMessage(e.target.value)} placeholder="Ask Itinera anything…" rows="2" onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendChat(e)}}}/><div className="composer-bottom"><span><Sparkles size={12}/> {voiceOutput?'Voice replies enabled':'Grounded in your travel context'}</span><div className="composer-actions"><button type="button" className={`voice-button compact ${voiceListening?'listening':''}`} onClick={startVoiceInput} aria-label="Speak to Itinera">{voiceListening?<MicOff size={14}/>:<Mic size={14}/>}</button>{trip&&message.trim()&&<button type="button" className="apply-edit" disabled={loading} onClick={()=>{const m=message;setMessage('');editItinerary(m)}}>Apply edit</button>}<button className="send-button" disabled={chatBusy||!message.trim()}><Send size={15}/></button></div></div></form><div className="assistant-foot">AI can make mistakes. Verify critical travel details.</div></aside>}
+  {docPreview&&<div className="preview-modal" onClick={()=>setDocPreview(null)}><div className="preview-window" onClick={e=>e.stopPropagation()}><header><b>{docPreview.filename}</b><button className="icon-btn" onClick={()=>setDocPreview(null)}><X size={17}/></button></header><pre>{docPreview.preview||'No extractable text was found.'}</pre></div></div>}{assistantOpen&&<aside className="assistant"><div className="assistant-head"><div className="assistant-avatar assistant-avatar-live"><span><Sparkles size={17}/></span></div><div><b>Itinera AI</b><small><span/> Your travel companion</small></div><div className="assistant-head-actions"><button className={`icon-btn voice-toggle ${voiceOutput?'enabled':''}`} onClick={()=>{setVoiceOutput(v=>!v);if(voiceOutput&&'speechSynthesis' in window)window.speechSynthesis.cancel()}} title={voiceOutput?'Turn voice replies off':'Turn voice replies on'} aria-label={voiceOutput?'Turn voice replies off':'Turn voice replies on'}>{voiceOutput?<Volume2 size={16}/>:<VolumeX size={16}/>}</button><button className="icon-btn" onClick={()=>setAssistantOpen(false)}><X size={17}/></button></div></div><div className="assistant-context"><span className="context-dot"/> {trip?`Planning ${trip.destination}`:'Ready to plan with you'}</div><div className="chat-messages" ref={chatMessagesRef} role="log" aria-live="polite"><div className="assistant-welcome"><div className="welcome-spark"><Sparkles size={19}/></div><b>A better trip starts with a conversation.</b><p>Ask me to refine your days, compare options, think through your budget or find useful details in your travel documents.</p><div className="suggestions">{['Make this trip more relaxed','Suggest local food experiences','Find and compare flights and hotels for this trip','Help me stay within budget'].map(s=><button key={s} onClick={()=>setMessage(s)}>{s}<ArrowUpRight size={12}/></button>)}</div></div>{chat.map((c,i)=><div className={`chat-bubble ${c.role}`} key={i}>{c.content}</div>)}{chatBusy&&<div className="chat-bubble assistant-msg"><LoaderCircle className="spin" size={15}/> Thinking…</div>}<div ref={chatEndRef}/></div><form className="chat-composer" onSubmit={sendChat}><textarea value={message} onChange={e=>setMessage(e.target.value)} placeholder="Ask Itinera anything…" rows="2" onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendChat(e)}}}/><div className="composer-bottom"><span><Sparkles size={12}/> {voiceOutput?'Voice replies enabled':'Grounded in your travel context'}</span><div className="composer-actions"><button type="button" className={`voice-button compact ${voiceListening?'listening':''}`} onClick={startVoiceInput} aria-label="Speak to Itinera">{voiceListening?<MicOff size={14}/>:<Mic size={14}/>}</button>{trip&&message.trim()&&<button type="button" className="apply-edit" disabled={loading} onClick={()=>{const m=message;setMessage('');editItinerary(m)}}>Apply edit</button>}<button className="send-button" disabled={chatBusy||!message.trim()}><Send size={15}/></button></div></div></form><div className="assistant-foot">AI can make mistakes. Verify critical travel details.</div></aside>}
   </div>
 }
 
 createRoot(document.getElementById('root')).render(<App/>);
-
-/* Itinera AI - Chat scrolling and conversation history fix */
-
-.assistant {
-  height: 100vh;
-  height: 100dvh;
-  min-height: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.assistant-head,
-.assistant-context,
-.chat-composer,
-.assistant-foot {
-  flex-shrink: 0;
-}
-
-.chat-messages {
-  flex: 1 1 0;
-  min-height: 0;
-  height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: #b7c9bb transparent;
-  padding: 18px 16px;
-  scroll-behavior: smooth;
-}
-
-.chat-bubble {
-  flex-shrink: 0;
-  max-width: 100%;
-  width: fit-content;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  font-size: 13px;
-  line-height: 1.7;
-  padding: 13px 15px;
-}
-
-.assistant-welcome {
-  flex-shrink: 0;
-}
-
-.chat-composer {
-  flex-shrink: 0;
-  background: #fff;
-}
-
-.chat-composer textarea {
-  font-size: 13px;
-  min-height: 55px;
-  max-height: 130px;
-  overflow-y: auto;
-}
-
-@media (max-width: 850px) {
-  .assistant {
-    height: 100dvh;
-  }
-}
-
