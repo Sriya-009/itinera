@@ -362,6 +362,16 @@ def customer_logout(request: Request, response: Response):
     return {'message':'Session ended.'}
 @app.get('/auth/me')
 def me(user: User=Depends(current_user)): return {'id':user.id,'email':user.email}
+@app.get('/auth/csrf')
+def get_csrf_token(request: Request):
+    if not request.cookies.get('itinera_session'):
+        raise HTTPException(401, 'Sign in required')
+
+    csrf = request.cookies.get('itinera_csrf', '')
+    if not csrf:
+        raise HTTPException(403, 'CSRF cookie missing')
+
+    return {'csrf_token': csrf}
 @app.get('/profile/preferences')
 def get_preferences(extended:bool=False,user:User=Depends(current_user),db:Session=Depends(get_db)):
     row=db.scalar(select(UserPreference).where(UserPreference.user_id==user.id))
