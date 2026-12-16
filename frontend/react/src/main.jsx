@@ -103,11 +103,39 @@ function App(){
       setMsg('Welcome to Itinera.');
     }catch(error){setError(error.message)}finally{setLoading(false)}
   };
-  const signOut=async()=>{
-    try{await api('/auth/logout',{method:'POST'});}
-    catch(error){console.error('Logout failed:',error);setError(error.message);return;}
-    setToken('');setCsrfToken('');setEmail('');setTrips([]);setTripId(null);
-  };
+  
+const signOut = async () => {
+  try {
+    // Always fetch a fresh CSRF token before logout
+    const csrf = await getCsrfToken();
+
+    const response = await fetch(`${API}/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'X-CSRF-Token': csrf
+      }
+    });
+
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(data.detail || 'Logout failed');
+    }
+
+    setToken('');
+    setCsrfToken('');
+    setEmail('');
+    setTrips([]);
+    setTripId(null);
+    setChat([]);
+    setMsg('You have successfully logged out.');
+  } catch (error) {
+    console.error('Logout failed:', error);
+    setError(error.message);
+  }
+};
+
   const createTrip=async(e)=>{e?.preventDefault();setLoading(true);try{const generated=await api('/agent/itinerary',{method:'POST',body:JSON.stringify({...tripForm,budget:Number(tripForm.budget),travellers:Number(tripForm.travellers),interests:tripForm.interests.split(',').map(x=>x.trim()).filter(Boolean)})});const d=await api('/trips',{method:'POST',body:JSON.stringify({...tripForm,budget:Number(tripForm.budget),flight_budget_inr:Number(tripForm.flight_budget_inr),hotel_budget_inr:Number(tripForm.hotel_budget_inr),food_budget_inr:Number(tripForm.food_budget_inr),itinerary:[...generated.activities,{type:'packing_list',items:generated.packing_list||[]},{type:'travel_documents',items:generated.travel_documents||[]}]})});await refreshTrips();setTripId(d.id);setActiveTab('itinerary');setMsg('Your itinerary has been created with Gemini.');}catch(e){setError(e.message)}finally{setLoading(false)}};
   const regenerateDay=async(day)=>{if(!trip)return;setLoading(true);try{await api(`/agent/itinerary/${trip.id}/days/${day}/regenerate`,{method:'POST',body:JSON.stringify({instruction:'Regenerate this day with a more thoughtful, practical mix of local experiences. Keep the other days unchanged.'})});await refreshTrips();setMsg(`Day ${day} regenerated. Other days were preserved.`)}catch(e){setError(e.message)}finally{setLoading(false)}};
   const editItinerary=async(instruction)=>{if(!trip||!instruction.trim())return;setLoading(true);try{await api(`/agent/itinerary/${trip.id}/modify`,{method:'POST',body:JSON.stringify({instruction})});await refreshTrips();setMsg('AI itinerary update saved. Review the changes.')}catch(e){setError(e.message)}finally{setLoading(false)}};
