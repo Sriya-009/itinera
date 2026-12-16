@@ -10,6 +10,7 @@ const dateLabel = value => value ? new Date(`${value}T12:00:00`).toLocaleDateStr
 
 function App(){
   const [token,setToken]=useState('');
+  const [csrfToken,setCsrfToken]=useState('');
   const [email,setEmail]=useState('');
   const [authMode,setAuthMode]=useState('login'); const [authEmail,setAuthEmail]=useState(''); const [password,setPassword]=useState('');
   const [trips,setTrips]=useState([]); const [tripId,setTripId]=useState(null); const [activeTab,setActiveTab]=useState('home');
@@ -30,11 +31,57 @@ function App(){
   const budgetUsed=Number(trip?.flight_budget_inr||0)+Number(trip?.hotel_budget_inr||0)+Number(trip?.food_budget_inr||0)+totalCost;
   const budgetRemaining=Number(trip?.budget||0)-budgetUsed;
   const setMsg=(s)=>{setNotice(s);setError('');window.setTimeout(()=>setNotice(''),4500)};
-  const api=async(path,options={})=>{const headers={...(options.headers||{})};if(token && token!=='cookie-session')headers.Authorization=`Bearer ${token}`;const csrf=document.cookie.split('; ').find(x=>x.startsWith('itinera_csrf='))?.split('=').slice(1).join('=');if(csrf)headers['X-CSRF-Token']=decodeURIComponent(csrf);if(options.body && !(options.body instanceof FormData))headers['Content-Type']='application/json';const r=await fetch(API+path,{...options,headers,credentials:'include'});const data=await r.json().catch(()=>({detail:'Unexpected API response'}));if(!r.ok)throw new Error(data.detail||data.message||`Request failed (${r.status})`);return data};
+  const getCsrfToken=async()=>{
+    const response=await fetch(`${API}/auth/csrf`,{credentials:'include'});
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok||!data.csrf_token)throw new Error(data.detail||'Could not retrieve CSRF token');
+    setCsrfToken(data.csrf_token);
+    return data.csrf_token;
+  };
+  const api=async(path,options={})=>{
+    const headers={...(options.headers||{})};
+    const method=(options.method||'GET').toUpperCase();
+    if(token&&token!=='cookie-session')headers.Authorization=`Bearer ${token}`;
+    const isAuthEntry=path==='/auth/login'||path==='/auth/register';
+    if(!['GET','HEAD','OPTIONS'].includes(method)&&!isAuthEntry){
+      const csrf=csrfToken||await getCsrfToken();
+      headers['X-CSRF-Token']=csrf;
+    }
+    if(options.body&&!(options.body instanceof FormData))headers['Content-Type']='application/json';
+    const response=await fetch(API+path,{...options,headers,credentials:'include'});
+    const data=await response.json().catch(()=>({detail:'Unexpected API response'}));
+    if(!response.ok)throw new Error(data.detail||data.message||`Request failed (${response.status})`);
+    return data;
+  };
   const refreshTrips=async()=>{const data=await api('/trips');setTrips(data);setTripId(old=>data.some(t=>t.id===old)?old:(data[0]?.id||null));};
   const refreshDocs=async()=>{try{setDocuments(await api('/documents'))}catch{setDocuments([])}};
   const refreshCommerce=async()=>{try{const [b,p,r]=await Promise.all([api('/bookings/all'),api('/payments'),api('/refunds')]);setMyBookings(b);setMyPayments(p);setMyRefunds(r)}catch(e){setError(e.message)}};
-  useEffect(()=>{if(!token){fetch(API+'/auth/me',{credentials:'include'}).then(r=>r.ok?r.json():null).then(d=>{if(d){setEmail(d.email);setToken('cookie-session')}}).catch(()=>{});return;}refreshTrips().catch(e=>setError(e.message));refreshDocs();refreshCommerce();api('/profile/preferences?extended=true').then(setPreferences).catch(()=>{});api('/enquiries').then(setEnquiries).catch(()=>{});api('/packages/saved').then(setSavedPackages).catch(()=>{})},[token]);
+  useEffect(()=>{
+    let cancelled=false;
+    const restoreSession=async()=>{
+      try{
+        const response=await fetch(`${API}/auth/me`,{credentials:'include'});
+        if(!response.ok)return;
+        const data=await response.json();
+        if(cancelled)return;
+        setEmail(data.email);
+        setToken('cookie-session');
+        const csrfResponse=await fetch(`${API}/auth/csrf`,{credentials:'include'});
+        if(csrfResponse.ok){
+          const csrfData=await csrfResponse.json();
+          if(!cancelled)setCsrfToken(csrfData.csrf_token||'');
+        }
+      }catch(error){console.error('Session restoration failed:',error);}
+    };
+    if(!token){restoreSession();return()=>{cancelled=true;};}
+    refreshTrips().catch(e=>setError(e.message));
+    refreshDocs();
+    refreshCommerce();
+    api('/profile/preferences?extended=true').then(setPreferences).catch(()=>{});
+    api('/enquiries').then(setEnquiries).catch(()=>{});
+    api('/packages/saved').then(setSavedPackages).catch(()=>{});
+    return()=>{cancelled=true;};
+  },[token]);
   useEffect(()=>{if(token && tripId){api('/agent/history?conversation_id=workspace').then(setChat).catch(()=>{})}},[token,tripId]);
   useEffect(() => {
   if (!assistantOpen) return;
@@ -47,8 +94,20 @@ function App(){
     });
   }
 }, [chat, chatBusy, assistantOpen]);
-  const auth=async(e)=>{e.preventDefault();setLoading(true);setError('');try{const d=await api(`/auth/${authMode}`,{method:'POST',headers:{'X-Session-Mode':'cookie'},body:JSON.stringify({email:authEmail,password})});setToken('cookie-session');setEmail(d.email);setMsg('Welcome to Itinera.')}catch(e){setError(e.message)}finally{setLoading(false)}};
-  const signOut=async()=>{try{await fetch(API+'/auth/logout',{method:'POST',credentials:'include',headers:{'X-CSRF-Token':decodeURIComponent(document.cookie.split('; ').find(x=>x.startsWith('itinera_csrf='))?.split('=').slice(1).join('=')||'')}})}catch{}setToken('');setTrips([]);setTripId(null)};
+  const auth=async(e)=>{
+    e.preventDefault();setLoading(true);setError('');
+    try{
+      const data=await api(`/auth/${authMode}`,{method:'POST',headers:{'X-Session-Mode':'cookie'},body:JSON.stringify({email:authEmail,password})});
+      setEmail(data.email);setToken('cookie-session');
+      await getCsrfToken();
+      setMsg('Welcome to Itinera.');
+    }catch(error){setError(error.message)}finally{setLoading(false)}
+  };
+  const signOut=async()=>{
+    try{await api('/auth/logout',{method:'POST'});}
+    catch(error){console.error('Logout failed:',error);setError(error.message);return;}
+    setToken('');setCsrfToken('');setEmail('');setTrips([]);setTripId(null);
+  };
   const createTrip=async(e)=>{e?.preventDefault();setLoading(true);try{const generated=await api('/agent/itinerary',{method:'POST',body:JSON.stringify({...tripForm,budget:Number(tripForm.budget),travellers:Number(tripForm.travellers),interests:tripForm.interests.split(',').map(x=>x.trim()).filter(Boolean)})});const d=await api('/trips',{method:'POST',body:JSON.stringify({...tripForm,budget:Number(tripForm.budget),flight_budget_inr:Number(tripForm.flight_budget_inr),hotel_budget_inr:Number(tripForm.hotel_budget_inr),food_budget_inr:Number(tripForm.food_budget_inr),itinerary:[...generated.activities,{type:'packing_list',items:generated.packing_list||[]},{type:'travel_documents',items:generated.travel_documents||[]}]})});await refreshTrips();setTripId(d.id);setActiveTab('itinerary');setMsg('Your itinerary has been created with Gemini.');}catch(e){setError(e.message)}finally{setLoading(false)}};
   const regenerateDay=async(day)=>{if(!trip)return;setLoading(true);try{await api(`/agent/itinerary/${trip.id}/days/${day}/regenerate`,{method:'POST',body:JSON.stringify({instruction:'Regenerate this day with a more thoughtful, practical mix of local experiences. Keep the other days unchanged.'})});await refreshTrips();setMsg(`Day ${day} regenerated. Other days were preserved.`)}catch(e){setError(e.message)}finally{setLoading(false)}};
   const editItinerary=async(instruction)=>{if(!trip||!instruction.trim())return;setLoading(true);try{await api(`/agent/itinerary/${trip.id}/modify`,{method:'POST',body:JSON.stringify({instruction})});await refreshTrips();setMsg('AI itinerary update saved. Review the changes.')}catch(e){setError(e.message)}finally{setLoading(false)}};
