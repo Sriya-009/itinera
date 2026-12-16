@@ -10,4 +10,4 @@ COPY --chown=itinera:itinera . .
 RUN mkdir -p /app/user_documents /app/user_indexes && chown -R itinera:itinera /app/user_documents /app/user_indexes
 USER itinera
 EXPOSE 8000 8501
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "alembic upgrade head && uvicorn backend.main:app --host 0.0.0.0 --port 8000"]
