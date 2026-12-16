@@ -1,0 +1,26 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.coverage
+.env
+*.db
+.venv/
+venv/
+.streamlit/secrets.toml
+user_documents/
+user_indexes/
+faiss_index/
+*.uploading
+*.tmp
+
+# Runtime artifacts
+__pycache__/
+celerybeat-schedule
+*.log
+backups/
+
+# React/Vite build artifacts
+frontend/react/node_modules/
+frontend/react/dist/
+frontend/react/.vite/

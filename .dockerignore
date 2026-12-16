@@ -1,0 +1,42 @@
+# Secrets and local environment
+.git
+.env
+.env.*
+!.env.example
+
+# Python artifacts
+.venv/
+venv/
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+**/.pytest_cache/
+*.py[cod]
+.mypy_cache/
+.coverage
+
+# Local databases, backups and private user content
+*.db
+*.sqlite
+*.sqlite3
+backups/
+**/backups/
+user_documents/
+user_indexes/
+faiss_index/
+
+# Frontend artifacts
+node_modules/
+**/node_modules/
+frontend/react/dist/
+frontend/react/.vite/
+
+# Deployment secrets and logs
+deploy/nginx/certs/
+*.pem
+*.key
+*.log
+.coverage.*
+.tox/
+*.gpg
+*.tar.gz

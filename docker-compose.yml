@@ -1,0 +1,130 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: itinera
+      POSTGRES_USER: itinera
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U itinera -d itinera"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://itinera:${POSTGRES_PASSWORD}@postgres:5432/itinera
+      REDIS_URL: redis://redis:6379/1
+      RATE_LIMIT_REDIS_URL: redis://redis:6379/0
+    command: ["sh", "-c", "alembic upgrade head && uvicorn backend.main:app --host 0.0.0.0 --port 8000"]
+    volumes:
+      - itinera_user_documents:/app/user_documents
+      - itinera_user_indexes:/app/user_indexes
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"]
+      interval: 30s
+      timeout: 8s
+      retries: 5
+      start_period: 90s
+    restart: unless-stopped
+
+  react:
+    build:
+      context: ./frontend/react
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+
+  streamlit:
+    build: .
+    env_file: .env
+    environment:
+      BACKEND_URL: http://api:8000
+    command: ["streamlit", "run", "frontend/app.py", "--server.address", "0.0.0.0", "--server.port", "8501", "--server.baseUrlPath", "legacy-streamlit"]
+    ports: ["127.0.0.1:8501:8501"]
+    depends_on: [api]
+    restart: unless-stopped
+
+  worker:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://itinera:${POSTGRES_PASSWORD}@postgres:5432/itinera
+      REDIS_URL: redis://redis:6379/1
+    command: ["celery", "-A", "backend.celery_app.celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A backend.celery_app.celery_app inspect ping --timeout=5 | grep -q pong"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+  beat:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://itinera:${POSTGRES_PASSWORD}@postgres:5432/itinera
+      REDIS_URL: redis://redis:6379/1
+    command: ["celery", "-A", "backend.celery_app.celery_app", "beat", "--loglevel=INFO"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import redis; r=redis.Redis.from_url('redis://redis:6379/1'); assert r.exists('itinera:health:beat:scheduler')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    profiles: ["edge"]
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./deploy/nginx/itinera.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/nginx/itinera-api-proxy.conf:/etc/nginx/snippets/itinera-api-proxy.conf:ro
+      - ./deploy/nginx/certs:/etc/nginx/certs:ro
+    depends_on:
+      api: {condition: service_healthy}
+      react: {condition: service_healthy}
+      streamlit: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  itinera_user_documents:
+  itinera_user_indexes:
