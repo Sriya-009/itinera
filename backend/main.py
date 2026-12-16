@@ -207,11 +207,33 @@ def current_user(request: Request, authorization: str | None = Header(default=No
     return user
 
 
+
 def _set_customer_cookies(response: Response, token: str):
     secure = ENVIRONMENT == 'production'
+    same_site = 'none' if secure else 'lax'
+
+    response.set_cookie(
+        'itinera_session',
+        token,
+        httponly=True,
+        secure=secure,
+        samesite=same_site,
+        path='/',
+        max_age=43200
+    )
+
     csrf = secrets.token_urlsafe(32)
-    response.set_cookie('itinera_session', token, httponly=True, secure=secure, samesite='lax', path='/', max_age=43200)
-    response.set_cookie('itinera_csrf', csrf, httponly=False, secure=secure, samesite='lax', path='/', max_age=43200)
+
+    response.set_cookie(
+        'itinera_csrf',
+        csrf,
+        httponly=False,
+        secure=secure,
+        samesite=same_site,
+        path='/',
+        max_age=43200
+    )
+
 
 def _admin_auth_configured() -> bool:
     return bool(
